@@ -2,6 +2,8 @@
 
 
 from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel,Field
 from typing import Optional
 
@@ -9,13 +11,21 @@ from typing import Optional
 # Pydantic model
 class JobCreate(BaseModel):
     title: str = Field(min_length=3, max_length=50)
-    company: str = Field(min_length=2,max_length=50)
+    company: str = Field(min_length=2, max_length=50)
     location: str = Field(min_length=2)
-    salary: int = Field(gt=0,le=1000000)
-
+    salary: int = Field(gt=0, le=1000000)
     description: Optional[str] = None
 
 
+class JobResponse(BaseModel):
+    id: int
+    title: str
+    company: str
+    location: str
+    salary: int
+    description: Optional[str] = None
+    
+    
 # FastAPI application
 app = FastAPI(
     title="HireHub API",
@@ -23,8 +33,23 @@ app = FastAPI(
     version="1.0.0"
 )
 
+@app.exception_handler(RequestValidationError)
 
-
+async def validation_exception_handler(request,exc):
+    errors = []
+    for error in exc.errors():
+        errors.append({
+            "field": str(error["loc"][-1]),
+            "message": error["msg"]
+        })
+    return JSONResponse(
+        status_code=422,
+        content={
+            "success": False,
+            "message": "Validation failed",
+            "errors": errors
+        }
+    )
 # 2. Temporary in-memory data
 jobs = [
     {
@@ -51,7 +76,6 @@ jobs = [
 ]
 
 
-# 3. Home endpoint
 @app.get("/")
 def home():
     return {
@@ -59,7 +83,6 @@ def home():
     }
 
 
-# 4. GET - Retrieve all jobs
 @app.get("/jobs")
 def get_jobs():
     return {
@@ -67,7 +90,6 @@ def get_jobs():
     }
 
 
-# 5. GET - Retrieve a job by ID
 @app.get("/jobs/{job_id}")
 def get_job_by_id(job_id: int):
 
@@ -82,39 +104,28 @@ def get_job_by_id(job_id: int):
     )
 
 
-# 6. POST - Create a new job
-# @app.post("/jobs", status_code=201)
-# def create_job(job: dict):
-
-#     # Generate the next ID
-#     new_id = max(
-#         (j["id"] for j in jobs),
-#         default=0
-#     ) + 1
-
-#     # Add ID to the incoming dictionary
-#     job["id"] = new_id
-
-#     # Save the job
-#     jobs.append(job)
-
-#     return {
-#         "message": "Job created successfully",
-#         "job": job
-#     }
-@app.post("/jobs", status_code=201)
+@app.post(
+    "/jobs",
+    status_code=201,
+    response_model=JobResponse
+)
 def create_job(job: JobCreate):
     job_data = job.model_dump()
     new_id = max((j["id"] for j in jobs), default=0) + 1
     job_data["id"] = new_id
     jobs.append(job_data)
+    return job_data
 
-    return {
-        "message": "Job created successfully",
-        "job": job_data
-    }
+def create_job(job:JobCreate):
+    job_data = job.model_dump()
 
-# 7. PUT - Replace an entire job
+    new_id = max((j["id"] for j in jobs),default = 0) + 1 
+    job_data["id"] = new_id
+    jobs.append(job_data)
+    return job_data
+
+
+#  PUT 
 @app.put("/jobs/{job_id}")
 def update_job(job_id: int, updated_job: dict):
 
@@ -122,10 +133,8 @@ def update_job(job_id: int, updated_job: dict):
 
         if job["id"] == job_id:
 
-            # Preserve the original ID
             updated_job["id"] = job_id
 
-            # Replace the existing job
             jobs[index] = updated_job
 
             return {
@@ -139,7 +148,7 @@ def update_job(job_id: int, updated_job: dict):
     )
 
 
-# 8. PATCH - Partially update a job
+# 8. PATCH 
 @app.patch("/jobs/{job_id}")
 def patch_job(job_id: int, job_data: dict):
 
@@ -164,7 +173,6 @@ def patch_job(job_id: int, job_data: dict):
     )
 
 
-# 9. DELETE - Delete a job
 @app.delete("/jobs/{job_id}")
 def delete_job(job_id: int):
 
