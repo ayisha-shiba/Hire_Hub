@@ -1,11 +1,17 @@
 
-
-
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel,Field
+
+from pydantic import BaseModel, Field, ConfigDict
 from typing import Optional
+
+from sqlalchemy.orm import Session
+from sqlalchemy import select
+
+
+from app.database import get_db
+from app.db_models import JobModel
 
 
 # Pydantic model
@@ -16,17 +22,24 @@ class JobCreate(BaseModel):
     salary: int = Field(gt=0, le=1000000)
     description: Optional[str] = None
 
-
 class JobResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
     id: int
     title: str
     company: str
     location: str
     salary: int
     description: Optional[str] = None
+
+class JobUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=3, max_length=50)
+    company: Optional[str] = Field(default=None, min_length=2, max_length=50)
+    location: Optional[str] = Field(default=None, min_length=2)
+    salary: Optional[int] = Field(default=None, gt=0, le=1000000)
+    description: Optional[str] = None
+
+
     
-    
-# FastAPI application
 app = FastAPI(
     title="HireHub API",
     description="Job Recruitment Platform API",
@@ -50,7 +63,8 @@ async def validation_exception_handler(request,exc):
             "errors": errors
         }
     )
-# 2. Temporary in-memory data
+
+
 jobs = [
     {
         "id": 1,
@@ -83,111 +97,90 @@ def home():
     }
 
 
-@app.get("/jobs")
-def get_jobs():
-    return {
-        "jobs": jobs
-    }
+@app.get("/jobs", response_model=list[JobResponse])
+def get_jobs(db: Session = Depends(get_db)):
+
+    jobs = db.scalars(select(JobModel)).all()
+
+    return jobs
 
 
 @app.get("/jobs/{job_id}")
-def get_job_by_id(job_id: int):
+def get_job_by_id(job_id: int, db: Session = Depends(get_db)):
+    job = db.get(JobModel, job_id)
 
-    for job in jobs:
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
 
-        if job["id"] == job_id:
-            return job
-
-    raise HTTPException(
-        status_code=404,
-        detail="Job not found"
-    )
+    return job
 
 
-@app.post(
-    "/jobs",
-    status_code=201,
-    response_model=JobResponse
-)
-def create_job(job: JobCreate):
-    job_data = job.model_dump()
-    new_id = max((j["id"] for j in jobs), default=0) + 1
-    job_data["id"] = new_id
-    jobs.append(job_data)
-    return job_data
+@app.post("/jobs",status_code=201,response_model=JobResponse)
 
-def create_job(job:JobCreate):
-    job_data = job.model_dump()
+def create_job(job: JobCreate, db: Session = Depends(get_db)):
+    new_job = JobModel(**job.model_dump())
+    db.add(new_job)
+    db.commit()
 
-    new_id = max((j["id"] for j in jobs),default = 0) + 1 
-    job_data["id"] = new_id
-    jobs.append(job_data)
-    return job_data
+    db.refresh(new_job)
 
+    return new_job
 
 #  PUT 
-@app.put("/jobs/{job_id}")
-def update_job(job_id: int, updated_job: dict):
+@app.put("/jobs/{job_id}", response_model=JobResponse)
+def update_job(job_id: int, updated_job: JobCreate, db: Session = Depends(get_db)):
 
-    for index, job in enumerate(jobs):
+        job = db.get(JobModel, job_id)
 
-        if job["id"] == job_id:
+        if job is None:
+            raise HTTPException(status_code=404,detail="Job not found")
 
-            updated_job["id"] = job_id
+        job_data = updated_job.model_dump()
 
-            jobs[index] = updated_job
+        for k,v in job_data.items():
+            setattr(job,k,v)
 
-            return {
-                "message": "Job updated successfully",
-                "job": updated_job
-            }
+        db.commit()
+        db.refresh(job)
 
-    raise HTTPException(
-        status_code=404,
-        detail="Job not found"
-    )
+        return job
+
 
 
 # 8. PATCH 
-@app.patch("/jobs/{job_id}")
-def patch_job(job_id: int, job_data: dict):
+@app.patch("/jobs/{job_id}", response_model=JobResponse)
+def patch_job(job_id: int, job_data: JobUpdate, db: Session = Depends(get_db)):
+        job = db.get(JobModel, job_id)
 
-    for job in jobs:
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
 
-        if job["id"] == job_id:
+        update_data = job_data.model_dump(exclude_unset= True, exclude_none= True)
 
-            # Prevent the client from changing the job ID
-            job_data.pop("id", None)
+        for k,v in update_data.items():
+            setattr(job,k,v)
 
-            # Update only the supplied fields
-            job.update(job_data)
+        db.commit()
+        db.refresh(job)
 
-            return {
-                "message": "Job partially updated successfully",
-                "job": job
-            }
+        return job
 
-    raise HTTPException(
-        status_code=404,
-        detail="Job not found"
-    )
-
+    
 
 @app.delete("/jobs/{job_id}")
-def delete_job(job_id: int):
+def delete_job(job_id: int, db: Session = Depends(get_db)):
 
-    for index, job in enumerate(jobs):
+    job = db.get(JobModel, job_id)
 
-        if job["id"] == job_id:
+    if job is None:
+        raise HTTPException(status_code=404,detail="JOb not found")
 
-            deleted_job = jobs.pop(index)
+    db.delete(job)
+    db.commit()
 
-            return {
-                "message": "Job deleted successfully",
-                "job": deleted_job
-            }
+    return {
+        "message": "Job deleted successfully",
+        "job_id": job_id
+    }
 
-    raise HTTPException(
-        status_code=404,
-        detail="Job not found"
-    )
+     
