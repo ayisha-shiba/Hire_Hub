@@ -13,6 +13,8 @@ from sqlalchemy import select
 from app.database import get_db
 from app.db_models import JobModel
 
+from app.routers import job
+
 
 # Pydantic model
 class JobCreate(BaseModel):
@@ -45,6 +47,8 @@ app = FastAPI(
     description="Job Recruitment Platform API",
     version="1.0.0"
 )
+
+app.include_router(job.router)
 
 @app.exception_handler(RequestValidationError)
 
@@ -183,4 +187,23 @@ def delete_job(job_id: int, db: Session = Depends(get_db)):
         "job_id": job_id
     }
 
-     
+
+
+import asyncio
+
+@app.get("/greet")
+async def greet():
+
+    print("geeting ")
+
+    await asyncio.sleep(10)
+
+    print("completed")
+    return{
+        "message": " Hello"
+    }
+
+
+
+
+
